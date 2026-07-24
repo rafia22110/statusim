@@ -1,0 +1,6 @@
+{
+  "name": "OmniPost - Cross-Platform Social Media Generator",
+  "description": "Cross-platform AI social content generator tailored for LinkedIn, Twitter/X, and Instagram with customizable tones, aspect ratios, and resolutions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
