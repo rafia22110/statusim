@@ -199,8 +199,8 @@ For each requested platform, output an imagePrompt that describes an eye-catchin
     const postsArray = parsed.posts || [];
     const postsMap: Record<string, any> = {};
 
-    // Transform array into platform map and kick off parallel image generation
-    const imagePromises = postsArray.map(async (pItem: any) => {
+    // Transform array into platform map and kick off sequential/resilient image generation
+    for (const pItem of postsArray) {
       const pId = (pItem.platform || '').toLowerCase();
       const defaultAspect = pId === 'linkedin' || pId === 'facebook' ? '16:9' : pId === 'instagram' ? '1:1' : '16:9';
       const aspectRatio = pItem.aspectRatio || defaultAspect;
@@ -208,36 +208,45 @@ For each requested platform, output an imagePrompt that describes an eye-catchin
       let imageUrl: string | null = null;
       let imageError: string | undefined = undefined;
 
-      // Generate Image with Gemini image model
-      try {
-        const imagePrompt = `${pItem.imagePrompt}, ${imageStyle || 'photorealistic'}, professional studio lighting, hyper detailed, high quality`;
-        const imgModel = 'gemini-3.1-flash-image';
+      // Use uploaded image if available
+      if (uploadedImageUrl) {
+        imageUrl = uploadedImageUrl;
+      } else if (ai) {
+        // Generate Image with Gemini image model
+        try {
+          const imagePrompt = `${pItem.imagePrompt}, ${imageStyle || 'photorealistic'}, professional studio lighting, hyper detailed, high quality`;
+          const imgModel = 'gemini-3.1-flash-image';
 
-        const imgResponse = await ai.models.generateContent({
-          model: imgModel,
-          contents: {
-            parts: [{ text: imagePrompt }],
-          },
-          config: {
-            imageConfig: {
-              aspectRatio: (['1:1', '16:9', '9:16', '4:3', '3:4', '2:3', '3:2', '21:9'].includes(aspectRatio) ? aspectRatio : '1:1') as any,
-              imageSize: (['512px', '1K', '2K', '4K'].includes(imageSize) ? imageSize : '1K') as any,
+          const imgResponse = await ai.models.generateContent({
+            model: imgModel,
+            contents: {
+              parts: [{ text: imagePrompt }],
             },
-          },
-        });
+            config: {
+              imageConfig: {
+                aspectRatio: (['1:1', '16:9', '9:16', '4:3', '3:4', '2:3', '3:2', '21:9'].includes(aspectRatio) ? aspectRatio : '1:1') as any,
+                imageSize: (['512px', '1K', '2K', '4K'].includes(imageSize) ? imageSize : '1K') as any,
+              },
+            },
+          });
 
-        if (imgResponse.candidates?.[0]?.content?.parts) {
-          for (const part of imgResponse.candidates[0].content.parts) {
-            if (part.inlineData?.data) {
-              const mime = part.inlineData.mimeType || 'image/png';
-              imageUrl = `data:${mime};base64,${part.inlineData.data}`;
-              break;
+          if (imgResponse.candidates?.[0]?.content?.parts) {
+            for (const part of imgResponse.candidates[0].content.parts) {
+              if (part.inlineData?.data) {
+                const mime = part.inlineData.mimeType || 'image/png';
+                imageUrl = `data:${mime};base64,${part.inlineData.data}`;
+                break;
+              }
             }
           }
+        } catch (err: any) {
+          const isQuota = err?.status === 429 || err?.message?.includes('quota') || err?.message?.includes('RESOURCE_EXHAUSTED');
+          imageError = isQuota
+            ? 'Gemini Image Quota reached for this tier. Rendered dynamic SVG brand graphic.'
+            : (err?.message || 'Image generation unavailable');
+          imageUrl = createFallbackImage(pId, idea, aspectRatio);
         }
-      } catch (err: any) {
-        console.warn(`Image generation failed for ${pId}:`, err?.message || err);
-        imageError = err?.message || 'Image generation unavailable';
+      } else {
         imageUrl = createFallbackImage(pId, idea, aspectRatio);
       }
 
@@ -250,15 +259,14 @@ For each requested platform, output an imagePrompt that describes an eye-catchin
         callToAction: pItem.callToAction || '',
         imagePrompt: pItem.imagePrompt || `Visual for ${idea}`,
         imageUrl: imageUrl || createFallbackImage(pId, idea, aspectRatio),
+        customUploadedImageUrl: uploadedImageUrl || undefined,
         imageError,
         aspectRatio: aspectRatio,
         imageSize: imageSize || '1K',
         characterCount: (pItem.content || '').length,
         suggestedBestTime: pItem.suggestedBestTime || 'Optimal engagement hours',
       };
-    });
-
-    await Promise.all(imagePromises);
+    }
 
     res.json({ posts: postsMap });
   } catch (error: any) {
@@ -317,9 +325,12 @@ app.post('/api/generate-image', async (req, res) => {
 
     res.json({ imageUrl });
   } catch (error: any) {
-    console.error('Image generation endpoint error:', error);
+    const isQuota = error?.status === 429 || error?.message?.includes('quota') || error?.message?.includes('RESOURCE_EXHAUSTED');
+    const userError = isQuota
+      ? 'AI Image Rate Limit / Quota reached. Rendered dynamic SVG brand graphic.'
+      : (error?.message || 'Image generation error');
     const fallback = createFallbackImage(req.body.platform || 'social', req.body.prompt || 'Graphic', req.body.aspectRatio || '1:1');
-    res.json({ imageUrl: fallback, error: error?.message || 'Image generation error' });
+    res.json({ imageUrl: fallback, error: userError });
   }
 });
 
